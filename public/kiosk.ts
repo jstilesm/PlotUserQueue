@@ -56,6 +56,7 @@ function drawRecent(recent: RecentJob[], section: HTMLElement) {
     for (const job of recent) {
 
         let row = template.content.cloneNode(true) as DocumentFragment
+        $('li', row).dataset.id = job.id
         $('.name', row).textContent = job.name;
         $('.user', row).textContent = job.user;
         $('.badge.state', row).classList.add(job.state);
@@ -89,7 +90,7 @@ function draw(queue : Queue) {
 
 
     // Turn on or off buttons based off of release
-   for (const name of ['hold', 'pause', 'resume', 'cancel'] as const) {
+   for (const name of ['pause', 'resume', 'cancel'] as const) {
         $<HTMLButtonElement>(`[data-action="${name}"]`).disabled = !can[name]
     }
 
@@ -168,9 +169,11 @@ document.addEventListener('click', (event) => {
         send(`/queue/${action}`)
     } else if (move) {
         send(`/jobs/${rowId}/move?to=${move}`)
-  } else if ('cancel' in button.dataset) {
+    } else if ('cancel' in button.dataset) {
         send(`/jobs/${rowId}/cancel`)
-  }
+    } else if ('replot' in button.dataset) {
+        send(`/jobs/${rowId}/replot`)
+    }
   
 })
 document.addEventListener('change', () => {

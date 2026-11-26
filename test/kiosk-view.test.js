@@ -25,7 +25,7 @@ test('statusText: paused says so', () => {
 });
 
 test('statusText: held with a job waiting asks for the checklist', () => {
-  assert.equal(statusText(queue({ hold: true, pending: [job('b')] })), 'Check the plotter, then release b.hpgl');
+  assert.equal(statusText(queue({ hold: true, pending: [job('b')] })), 'Set up the plotter, then click print');
 });
 
 test('statusText: not held, nothing active, something waiting: about to start', () => {
@@ -34,28 +34,28 @@ test('statusText: not held, nothing active, something waiting: about to start', 
 
 // ---- controls(queue): which header/active/checklist buttons are enabled ----
 
-test('controls: empty queue, only Hold', () => {
-  assert.deepEqual(controls(queue()), { hold: true, release: false, pause: false, resume: false, cancel: false });
+test('controls: empty queue, nothing enabled', () => {
+  assert.deepEqual(controls(queue()), { release: false, pause: false, resume: false, cancel: false });
 });
 
 test('controls: while plotting, Pause and Cancel; Release is off even when held', () => {
   assert.deepEqual(
     controls(queue({ hold: true, active: plotting(), pending: [job('b')] })),
-    { hold: false, release: false, pause: true, resume: false, cancel: true },
+    { release: false, pause: true, resume: false, cancel: true },
   );
 });
 
 test('controls: while paused, Resume and Cancel, not Pause', () => {
   assert.deepEqual(
     controls(queue({ active: plotting(true) })),
-    { hold: true, release: false, pause: false, resume: true, cancel: true },
+    { release: false, pause: false, resume: true, cancel: true },
   );
 });
 
 test('controls: held, idle, job waiting: Release', () => {
   assert.deepEqual(
     controls(queue({ hold: true, pending: [job('b')] })),
-    { hold: false, release: true, pause: false, resume: false, cancel: false },
+    { release: true, pause: false, resume: false, cancel: false },
   );
 });
 

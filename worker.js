@@ -78,11 +78,9 @@ export function createWorker(store, { plotCmd, plotArgs, logDir, cancelCmd, stal
         tick()
     }
     async function start() {
-        const interrupted = store.recoverInterrupted();
+        store.recoverInterrupted()
         store.clearFlag('pause')
-        if (interrupted) {
-            store.setFlag('hold')
-        } 
+        store.setFlag('hold')
         await mkdir(logDir, {recursive: true})
         tick();
         timer = setInterval(tick, tickMs)

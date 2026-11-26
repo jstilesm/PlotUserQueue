@@ -240,6 +240,16 @@ export async function createStore(dataDir) {
         }
         return result
     }
+    function replotJob(id) {
+        const selection = db.prepare('SELECT * FROM jobs WHERE id = ?').get(id);
+        if (selection === undefined) {
+            error('job not found', 404)
+        } else if (selection.state === 'pending' || selection.state === 'active') {
+            error('job already in progress', 409)
+        }
+        return enqueue(selection.user, selection.printID)
+
+    }
     function finishJob(id, { exitCode, reason, state}) {
         const status = exitCode === 0 ? 'done' : 'failed'
         const now = new Date().toISOString()
@@ -300,7 +310,7 @@ export async function createStore(dataDir) {
         last = run.catch(() => {})
         return run
     }
-    return { withLock, createPrint, takeNext, finishJob, recoverInterrupted, plotPath, pruneFinished, enqueue, readQueue, moveJob, listPending, cancelPending, setFlag, clearFlag }
+    return { withLock, createPrint, takeNext, replotJob, finishJob, recoverInterrupted, plotPath, pruneFinished, enqueue, readQueue, moveJob, listPending, cancelPending, setFlag, clearFlag }
 }
 
 

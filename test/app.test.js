@@ -342,3 +342,39 @@ test('pause with nothing plotting is the worker\'s 409, as JSON', async () => {
   assert.equal(r.status, 409);
   assert.deepEqual(await r.json(), { error: 'nothing plotting' });
 });
+
+// ---- Replot ----
+
+// Runs the first pending job and fails it, as the worker would; returns its id.
+function failFirst() {
+  const job = store.takeNext();
+  store.finishJob(job.id, { exitCode: 1, reason: 'exit 1' });
+  return job.id;
+}
+
+test('POST /jobs/<id>/replot queues a new job for the same print and wakes the worker', async () => {
+  await reset();
+  await queue(1);
+  const old = failFirst();
+  const r = await post(`/jobs/${old}/replot`);
+  assert.equal(r.status, 201);
+  const body = await r.json();
+  assert.ok(body.id && body.id !== old, 'returns the new job id');
+  assert.deepEqual(pendingIds(), [body.id]);
+  assert.equal(woke, 1);
+});
+
+test('replot of a pending job is a 409, as JSON', async () => {
+  await reset();
+  const [a] = await queue(1);
+  const r = await post(`/jobs/${a}/replot`);
+  assert.equal(r.status, 409);
+  assert.ok((await r.json()).error);
+  assert.deepEqual(pendingIds(), [a]);
+});
+
+test('replot of an unknown job is a 404', async () => {
+  await reset();
+  const r = await post('/jobs/20261110-120000-dead/replot');
+  assert.equal(r.status, 404);
+});

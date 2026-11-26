@@ -53,10 +53,13 @@ async function queue(store, n) {
 // Release each time, so they only test start/finish/order.
 const releasing = (store, fn) => async () => { await store.clearFlag('hold'); return fn(); };
 
+// start() always holds now, so tests that just want plots to run tap Release right after.
+const startReleased = async (worker, store) => { await worker.start(); await store.clearFlag('hold'); };
+
 test('worker plots three queued jobs in order, each ending done', async (t) => {
     const { store, worker, jobs } = await setup(t);
     const ids = await queue(store, 3);
-    worker.start();
+    await startReleased(worker, store);
 
     await until(releasing(store, () => jobs().every((j) => j.state === 'done')));
 
@@ -76,7 +79,7 @@ test('worker plots three queued jobs in order, each ending done', async (t) => {
 test('a plot command that exits 1 makes the job failed with exitCode 1', async (t) => {
     const { store, worker, jobs } = await setup(t, { exit: 1 });
     await queue(store, 1);
-    worker.start();
+    await startReleased(worker, store);
 
     await until(releasing(store, () => jobs()[0].state !== 'active' && jobs()[0].state !== 'pending'));
     assert.equal(jobs()[0].state, 'failed');
@@ -86,7 +89,7 @@ test('a plot command that exits 1 makes the job failed with exitCode 1', async (
 test('a plot command that cannot start fails the job with the error, and the worker keeps going', async (t) => {
     const { store, worker, jobs } = await setup(t, { plotCmd: '/nope/plot.sh' });
     await queue(store, 2);
-    worker.start();
+    await startReleased(worker, store);
 
     await until(releasing(store, () => jobs().every((j) => j.state === 'failed')));
     for (const j of jobs()) assert.match(j.reason, /ENOENT/);
@@ -96,7 +99,7 @@ test('a plot command that cannot start fails the job with the error, and the wor
 test('the plot output goes to logs/<job-id>.log', async (t) => {
     const { dir, store, worker, jobs } = await setup(t);
     const [id] = await queue(store, 1);
-    worker.start();
+    await startReleased(worker, store);
     await until(releasing(store, () => jobs()[0].state === 'done'));
 
     const log = await readFile(path.join(dir, 'logs', `${id}.log`), 'utf8');
@@ -105,7 +108,7 @@ test('the plot output goes to logs/<job-id>.log', async (t) => {
 
 test('current() describes the running plot, and wake() starts one without waiting for a tick', async (t) => {
     const { store, worker } = await setup(t, { tickMs: 60_000 });   // ticks effectively never
-    worker.start();                                                  // empty queue: first tick finds nothing
+    await startReleased(worker, store);                                                  // empty queue: first tick finds nothing
     await sleep(50);
     assert.equal(worker.current(), null);
 
@@ -127,7 +130,7 @@ test('current() describes the running plot, and wake() starts one without waitin
 test('after a job finishes, hold is set and nothing starts until it is cleared', async (t) => {
     const { store, worker, jobs } = await setup(t);
     await queue(store, 2);
-    worker.start();
+    await startReleased(worker, store);
 
     await until(() => jobs()[0].state === 'done');            // job 1 finished (no releasing here)
     assert.equal((await store.readQueue()).hold, true, 'hold should be set after a job');
@@ -157,6 +160,21 @@ test('a job left active from a previous run is failed as interrupted on start, a
     await until(() => jobs().find((j) => j.id === B).state === 'done');
 });
 
+test('a clean start (nothing interrupted) also sets hold, so nothing plots until Release', async (t) => {
+    const { store, worker, jobs, flag } = await setup(t);
+    const [A] = await queue(store, 1);
+    assert.equal(flag('hold'), false, 'a brand-new database starts unheld');
+
+    await worker.start();
+    assert.equal(flag('hold'), true, 'start always holds');
+
+    await sleep(300);                                         // several ticks go by
+    assert.equal(jobs()[0].state, 'pending', 'A waits for the checklist');
+
+    await store.clearFlag('hold');                            // Release → A runs
+    await until(() => jobs().find((j) => j.id === A).state === 'done');
+});
+
 // ---- cancel, pause/resume, stall timeout (step 6) ----
 // The fake plot now writes a tick every 0.1 s, so "the plot is stopped" is
 // observable as a log file that stops growing.
@@ -168,7 +186,7 @@ const stateOf = (jobs, id) => jobs().find((j) => j.id === id).state;
 test('cancel(id) kills the running plot: cancelled, hold set, cancel command output logged, worker goes on', async (t) => {
     const { dir, store, worker, jobs } = await setup(t, { seconds: '5', cancelCmd: RESET });
     const [A, B] = await queue(store, 2);
-    worker.start();
+    await startReleased(worker, store);
     await until(() => worker.current()?.id === A);
 
     await worker.cancel(A);
@@ -187,7 +205,7 @@ test('cancel(id) kills the running plot: cancelled, hold set, cancel command out
 
 test('cancel of a job that is not the running one is a 404', async (t) => {
     const { store, worker } = await setup(t, { seconds: '2' });
-    worker.start();
+    await startReleased(worker, store);
     await assert.rejects(() => worker.cancel('nope'), { status: 404 });     // nothing running
 
     const [A] = await queue(store, 1);
@@ -201,7 +219,7 @@ test('cancel of a job that is not the running one is a 404', async (t) => {
 test('pause() stops the plot where it is, resume() lets it continue to done', async (t) => {
     const { dir, store, worker, jobs, flag } = await setup(t, { seconds: '1.5' });
     const [A] = await queue(store, 1);
-    worker.start();
+    await startReleased(worker, store);
     await until(() => worker.current()?.id === A);
     await until(async () => (await logSize(dir, A)) > 0);
 
@@ -224,7 +242,7 @@ test('pause() stops the plot where it is, resume() lets it continue to done', as
 
 test('pause() with nothing running is a 409; resume() when not paused is harmless', async (t) => {
     const { store, worker } = await setup(t, { seconds: '1' });
-    worker.start();
+    await startReleased(worker, store);
     await assert.rejects(() => worker.pause(), { status: 409 });
 
     const [A] = await queue(store, 1);
@@ -238,7 +256,7 @@ test('pause() with nothing running is a 409; resume() when not paused is harmles
 test('cancel while paused still ends the job, and the pause flag is cleared with it', async (t) => {
     const { store, worker, jobs, flag } = await setup(t, { seconds: '5' });
     const [A] = await queue(store, 1);
-    worker.start();
+    await startReleased(worker, store);
     await until(() => worker.current()?.id === A);
 
     await worker.pause();
@@ -253,7 +271,7 @@ test('a plot whose log stops growing for stallMs is killed: failed with reason s
     // Writes 3 ticks, then goes silent for the rest of its 5 s.
     const { store, worker, jobs } = await setup(t, { seconds: '5', stallAfter: 3, stallMs: 400 });
     const [A] = await queue(store, 1);
-    worker.start();
+    await startReleased(worker, store);
     await until(() => stateOf(jobs, A) === 'failed', 3000);
     assert.equal(jobs()[0].reason, 'stalled');
     assert.equal(worker.current(), null);
@@ -264,7 +282,7 @@ test('a long plot that keeps writing is never killed, however long it runs', asy
     // Runs 1.5 s, almost 4x the stall window, but writes every 0.1 s.
     const { store, worker, jobs } = await setup(t, { seconds: '1.5', stallMs: 400 });
     const [A] = await queue(store, 1);
-    worker.start();
+    await startReleased(worker, store);
     await until(releasing(store, () => stateOf(jobs, A) === 'done'), 5000);
     assert.equal(jobs()[0].exitCode, 0);
 });
@@ -272,7 +290,7 @@ test('a long plot that keeps writing is never killed, however long it runs', asy
 test('a paused plot is not a stalled plot, however long the pause', async (t) => {
     const { store, worker, jobs } = await setup(t, { seconds: '0.8', stallMs: 400 });
     const [A] = await queue(store, 1);
-    worker.start();
+    await startReleased(worker, store);
     await until(() => worker.current()?.id === A);
 
     await worker.pause();
@@ -285,7 +303,7 @@ test('a paused plot is not a stalled plot, however long the pause', async (t) =>
 test('the stall window restarts on resume, so a plot that resumes and keeps writing survives', async (t) => {
     const { store, worker, jobs } = await setup(t, { seconds: '1.2', stallMs: 400 });
     const [A] = await queue(store, 1);
-    worker.start();
+    await startReleased(worker, store);
     await until(() => worker.current()?.id === A);
     await worker.pause();
     await sleep(600);
@@ -298,7 +316,7 @@ test('the stall window restarts on resume, so a plot that resumes and keeps writ
 test('no stallMs means no stall watch: a silent plot runs to its end', async (t) => {
     const { store, worker, jobs } = await setup(t, { seconds: '0.8', stallAfter: 1 });
     const [A] = await queue(store, 1);
-    worker.start();
+    await startReleased(worker, store);
     await until(releasing(store, () => stateOf(jobs, A) === 'done'), 5000);
 });
 

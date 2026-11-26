@@ -21,7 +21,7 @@ export function statusText(queue: Queue): string {
         }
         // Held job, shares with user
         if (queue.hold) {
-            return `Check the plotter, then release ${pending[0].name}`
+            return `Set up the plotter, then click print`
         }
         // not held
         return `Starting next plot`
@@ -34,10 +34,8 @@ export function statusText(queue: Queue): string {
 export function controls(queue: Queue): Controls {
     const pending = queue.pending;
     const active = queue.active
-    const hold = queue.hold; 
+    const hold = queue.hold
     return {
-        // if not held CAN hold
-        hold: !hold, 
         // can release if held, nothing is active, and something is pending
         release: hold && !active && pending.length > 0,
         // can pause if active and not paused

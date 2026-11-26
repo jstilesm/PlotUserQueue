@@ -8,10 +8,9 @@
   <script type="module" src="kiosk.ts"></script>
 </head>
 <body>
-  <!-- Status line and the Hold button. Always visible. -->
+  <!-- Status line. Always visible. -->
   <header>
     <span id="status-text">Connecting…</span>
-    <button data-action="hold">Hold</button>
   </header>
 
   <!-- Shown when the server can't be reached or a request fails. -->
@@ -71,7 +70,10 @@
   <template id="recent-item">
     <li>
       <span class="job"><span class="name"></span> <span class="user"></span></span>
-      <span class="badge state"></span>
+      <span class="buttons">
+        <span class="badge state"></span>
+        <button data-replot title="Plot again">↻</button>
+      </span>
     </li>
   </template>
 </body>
