@@ -112,7 +112,7 @@ li {
 .user { color: var(--muted); }
 .user::before { content: "· "; }
 
-.buttons { display: flex; gap: 4px; flex: none; }
+.buttons { display: flex; align-items: center; gap: 4px; flex: none; }
 #active .buttons { margin-top: 6px; }
 #active .buttons button { flex: 1; }
 

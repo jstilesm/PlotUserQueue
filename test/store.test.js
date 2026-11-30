@@ -477,3 +477,69 @@ test('plotPath points at the job\'s plot.hpgl, which exists', async (t) => {
     assert.equal(file, path.join(dir, 'users', 'Dan', 'prints', print.id, 'plot.hpgl'));
     assert.equal(await readFile(file, 'utf8'), SQUARE);
 });
+
+// ---- replotJob ----
+// A finished job's print is still on disk, so replotting queues a new job for
+// the same print. The old job stays in Recent as it was.
+
+// Finishes the first pending job with the given state, and returns its id.
+async function finishFirst(store, state) {
+    const job = await store.takeNext();
+    const exitCode = state === 'done' ? 0 : state === 'failed' ? 1 : null;
+    await store.finishJob(job.id, { exitCode, reason: state === 'done' ? null : state, state });
+    return job.id;
+}
+
+test('replotJob queues a new job for the same print, at the back', async (t) => {
+    const { dir, store } = await freshStore(t);
+    const db = openDb(t, dir);
+    const [A, B, C] = await threeJobs(store);
+    await finishFirst(store, 'failed');                         // A failed; B and C wait
+
+    const job = await store.replotJob(A);
+    const old = db.get('SELECT * FROM jobs WHERE id = ?', A);
+    const row = db.get('SELECT * FROM jobs WHERE id = ?', job.id);
+
+    assert.notEqual(job.id, A, 'a new job, not the old one reused');
+    assert.equal(row.state, 'pending');
+    assert.equal(row.printID, old.printID, 'same print');
+    assert.equal(row.name, old.name);
+    assert.equal(row.user, old.user);
+    assert.deepEqual(await order(store), [B, C, job.id], 'joins the back of the queue');
+});
+
+test('replotJob works for done, failed and cancelled jobs', async (t) => {
+    const { store } = await freshStore(t);
+    await threeJobs(store);
+    for (const state of ['done', 'failed', 'cancelled']) {
+        const id = await finishFirst(store, state);
+        const job = await store.replotJob(id);
+        assert.equal(job.state, 'pending', `replot of a ${state} job`);
+    }
+});
+
+test('replotJob leaves the original job in Recent unchanged', async (t) => {
+    const { dir, store } = await freshStore(t);
+    const db = openDb(t, dir);
+    const [A] = await threeJobs(store);
+    await finishFirst(store, 'cancelled');
+    const before = db.get('SELECT * FROM jobs WHERE id = ?', A);
+
+    await store.replotJob(A);
+    assert.deepEqual(db.get('SELECT * FROM jobs WHERE id = ?', A), before);
+    assert.deepEqual((await store.readQueue()).recent.map((j) => [j.id, j.state]), [[A, 'cancelled']]);
+});
+
+test('replotJob rejects a pending or active job with 409', async (t) => {
+    const { store } = await freshStore(t);
+    const [A, B] = await threeJobs(store);
+    await store.takeNext();                                     // A active, B pending
+    await assert.rejects(async () => store.replotJob(A), { status: 409 });
+    await assert.rejects(async () => store.replotJob(B), { status: 409 });
+    assert.equal((await store.listPending()).length, 2, 'nothing was queued');
+});
+
+test('replotJob rejects an unknown job with 404', async (t) => {
+    const { store } = await freshStore(t);
+    await assert.rejects(async () => store.replotJob('20261110-120000-dead'), { status: 404 });
+});

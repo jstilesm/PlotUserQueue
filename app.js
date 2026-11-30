@@ -70,8 +70,12 @@ export function createApp({ store, worker }) {
           await worker.cancel(id)
         } else {
           await store.withLock(() => store.cancelPending(id))
-        }
+        } 
         return sendJson(res, 200, {ok: true})
+      } else if (action === 'replot') {
+        const job = await store.withLock(() => store.replotJob(id))
+        worker.wake()
+        return sendJson(res, 201, {id: job.id })
       }
     }
     if (req.method === "POST" && pathname === '/jobs') {
@@ -84,6 +88,7 @@ export function createApp({ store, worker }) {
     
     sendJson(res, 404, { error: 'not found' });
   }
+  
   return http.createServer((req, res) => {
     handle(req, res).catch(err => {
       if (Number(err.status)) {

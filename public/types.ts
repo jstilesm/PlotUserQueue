@@ -18,7 +18,6 @@ export interface RecentJob extends Job {
     finished: string;
 }
 export type Controls = {
-    hold: boolean,
     release: boolean,
     pause: boolean;
     resume: boolean;
