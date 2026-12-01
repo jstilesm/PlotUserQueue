@@ -5,12 +5,13 @@ import path from 'node:path';
 import os from 'node:os';
 import { createApp } from '../app.js';
 import { createStore } from '../store.js';
+import { DatabaseSync } from 'node:sqlite';
 
 const SQUARE = 'IN;SP1;PU0,0;PD1000,0,1000,1000,0,1000,0,0;PU;SP0;';
 
 // One server for the whole file, on a fresh temp DATA_DIR. The worker is a
 // stub: routes only need wake(), and the tests count how often it's called.
-let dir, store, server, base;
+let dir, store, server, base, db;
 let woke = 0;
 let running = null;                         // what the stub's current() reports
 const calls = [];                           // cancel/pause/resume calls the routes made
@@ -27,6 +28,7 @@ const worker = {
 before(async () => {
   dir = await mkdtemp(path.join(os.tmpdir(), 'plotq-app-'));
   store = await createStore(dir);
+  db = new DatabaseSync(path.join(dir, 'plotq.db'));
   server = createApp({ store, worker });
   await new Promise(resolve => server.listen(0, resolve)); // port 0 = any free port
   base = `http://localhost:${server.address().port}`;
@@ -34,6 +36,7 @@ before(async () => {
 
 after(async () => {
   server.close();
+  db.close();
   await rm(dir, { recursive: true, force: true });
 });
 
@@ -48,9 +51,10 @@ async function queue(n) {
 const post = (p) => fetch(`${base}${p}`, { method: 'POST' });
 const pendingIds = () => store.listPending().map(j => j.id);
 
-// Clean slate between tests: no jobs, no flags.
+// Clean slate between tests: no jobs, no flags. (Cancelling would leave
+// cancelled rows in Recent, so delete them outright.)
 async function reset() {
-  for (const id of pendingIds()) store.cancelPending(id);
+  db.exec('DELETE FROM jobs');
   store.clearFlag('hold');
   woke = 0;
   running = null;
@@ -170,6 +174,27 @@ test('POST /jobs/<id>/cancel removes a pending job', async () => {
   assert.deepEqual(pendingIds(), [b]);
 });
 
+test('a cancelled pending job shows up in Recent in /queue.json', async () => {
+  await reset();
+  const [a] = await queue(1);
+  await post(`/jobs/${a}/cancel`);
+  const q = await (await fetch(`${base}/queue.json`)).json();
+  assert.deepEqual(q.pending, []);
+  assert.deepEqual(q.recent.map((j) => [j.id, j.state, j.reason]), [[a, 'cancelled', 'cancelled']]);
+});
+
+test('POST /jobs without a name is a 400 with an error, not a 500', async () => {
+  await reset();
+  const r = await fetch(`${base}/jobs`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ user: 'Dan', hpgl: SQUARE }),
+  });
+  assert.equal(r.status, 400);
+  assert.ok((await r.json()).error);
+  assert.deepEqual(pendingIds(), []);
+});
+
 test('cancel of an unknown job is a 404', async () => {
   await reset();
   const r = await post('/jobs/nope/cancel');
@@ -277,7 +302,7 @@ test('upload without hpgl is a 400 from the store and nothing is queued or woken
   await reset();
   const r = await upload({ user: 'Dan', name: 'x.hpgl' });
   assert.equal(r.status, 400);
-  assert.deepEqual(await r.json(), { error: 'invalid name or hpgl' });
+  assert.deepEqual(await r.json(), { error: 'missing hpgl' });
   assert.deepEqual(pendingIds(), []);
   assert.equal(woke, 0);
 });
@@ -286,7 +311,7 @@ test('upload with a bad user name is a 400', async () => {
   await reset();
   const r = await upload({ user: 'a b', name: 'x.hpgl', hpgl: SQUARE });
   assert.equal(r.status, 400);
-  assert.deepEqual(await r.json(), { error: 'invalid name' });
+  assert.deepEqual(await r.json(), { error: 'invalid user' });
 });
 
 test('a body that is not JSON is a 400, not a 500', async () => {

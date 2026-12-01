@@ -75,18 +75,18 @@ export async function createStore(dataDir) {
         return path.join(dataDir, ...parts)
     }
 
-    function checkName(name) {
-        if (typeof name !== 'string' || !(/^[A-Za-z0-9_-]+$/).test(name)) {
-            error('invalid name', 400)
+    function checkName(value, label) {
+        if (typeof value !== 'string' || !(/^[A-Za-z0-9_-]+$/).test(value)) {
+            error(`invalid ${label}`, 400)
         }
     }
 
     function makeJobId() {
         return utcStamp() + "-" + randomBytes(2).toString('hex')   
     }
-
-    function cancelPending(id) {
-        const cancel = db.prepare('DELETE FROM jobs WHERE id = ? AND state = ?').run(id, 'pending')
+     function cancelPending(id) {
+        const now = new Date().toISOString()
+        const cancel = db.prepare('UPDATE jobs SET state = ?, reason = ?, finished = ? WHERE id = ? AND state = ?').run('cancelled', 'cancelled',now, id, 'pending')
         if (cancel.changes === 0) {
             error('job not found', 404);
         }
@@ -160,8 +160,8 @@ export async function createStore(dataDir) {
         return db.prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS next from jobs').get().next
     }
     function enqueue(user, printId) {
-        checkName(user)
-        checkName(printId)
+        checkName(user, 'user')
+        checkName(printId, 'print id')
 
         const selection = db.prepare('SELECT name FROM prints WHERE id = ?').get(printId)
         if (selection === undefined) {
@@ -206,6 +206,8 @@ export async function createStore(dataDir) {
             user: job.user,
             state: job.state,
             finished: job.finished,
+            reason: job.reason,
+            exitCode: job.exitCode
         }));
 
         return {
@@ -250,6 +252,7 @@ export async function createStore(dataDir) {
         return enqueue(selection.user, selection.printID)
 
     }
+    
     function finishJob(id, { exitCode, reason, state}) {
         const status = exitCode === 0 ? 'done' : 'failed'
         const now = new Date().toISOString()
@@ -268,13 +271,19 @@ export async function createStore(dataDir) {
     }
 
     async function createPrint({name, user, sourceType, source, hpgl}) {
-        checkName(user)
-        if (typeof hpgl !== 'string' || typeof source !== 'string' || !hpgl || !source) {
-            error('invalid name or hpgl', 400)
+        checkName(user, 'user')
+        
+        const fields = { name, hpgl }
+        const missing = Object.keys(fields).filter(field => typeof fields[field] !== 'string' || !fields[field])
+        if (missing.length) error(`missing ${missing.join(', ')}`, 400)
+
+        if (sourceType !== 'hpgl') {
+            error('bad sourceType', 400)
         }
-        if (sourceType !==  "hpgl") {
-            error('invalid file format', 400)
+        if (!source || typeof source !== 'string') {
+            error('missing source', 400)
         }
+
         await mkdir(p('users', user, 'prints'), {recursive: true})
         const base = utcStamp().slice(0,13) + "-" + slugify(name);
 

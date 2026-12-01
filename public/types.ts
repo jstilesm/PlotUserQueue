@@ -16,6 +16,8 @@ export interface PendingJob extends Job {
 export interface RecentJob extends Job {
     state: 'done' | 'failed' | 'cancelled';
     finished: string;
+    reason: string | null;
+    exitCode: number | null;
 }
 export type Controls = {
     release: boolean,

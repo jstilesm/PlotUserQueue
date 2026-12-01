@@ -93,6 +93,15 @@ test('a bad user or sourceType throws 400', async (t) => {
     }), {status: 400})
 });
 
+test('a missing, empty or non-string name throws 400, not a crash', async (t) => {
+    const { store } = await freshStore(t);
+    for (const name of [undefined, '', 42]) {
+        await assert.rejects(
+            store.createPrint({ user: 'Dan', name, sourceType: 'hpgl', source: SQUARE, hpgl: SQUARE }),
+            { status: 400 }, `name ${JSON.stringify(name)}`);
+    }
+});
+
 // ---- enqueue ----
 
 test('enqueue returns a pending job and stores the same row', async (t) => {
@@ -217,12 +226,27 @@ test('moveJob rejects an unknown job with 404 and a bad direction with 400', asy
 
 // ---- cancelPending ----
 
-test('cancelPending removes the job from the queue and the table', async (t) => {
+test('cancelPending takes the job out of the queue and marks it cancelled, so it shows in Recent', async (t) => {
     const { dir, store } = await freshStore(t);
     const [A, B, C] = await threeJobs(store);
     await store.cancelPending(B);
     assert.deepEqual(await order(store), [A, C]);
-    assert.equal(openDb(t, dir).get('SELECT * FROM jobs WHERE id = ?', B), undefined);
+
+    const b = openDb(t, dir).get('SELECT * FROM jobs WHERE id = ?', B);
+    assert.equal(b.state, 'cancelled', 'the row is kept, not deleted');
+    assert.equal(b.reason, 'cancelled');
+    assert.ok(b.finished, 'finished is set, so Recent can sort it');
+    assert.deepEqual((await store.readQueue()).recent.map((j) => [j.id, j.state]), [[B, 'cancelled']]);
+});
+
+test('cancelPending twice is a 404 the second time, and a cancelled-while-pending job can be replotted', async (t) => {
+    const { store } = await freshStore(t);
+    const [A, B, C] = await threeJobs(store);
+    await store.cancelPending(A);
+    await assert.rejects(async () => store.cancelPending(A), { status: 404 });
+
+    const again = await store.replotJob(A);
+    assert.deepEqual(await order(store), [B, C, again.id]);
 });
 
 test('cancelPending rejects an unknown job and an active job with 404', async (t) => {
@@ -321,8 +345,26 @@ test('readQueue: recent is the 10 newest finished jobs, newest first, in the con
     assert.deepEqual(q.recent.map((j) => j.id), ids.slice(2).reverse());   // 11, 10, ..., 2
     assert.deepEqual(q.recent[0], {
         id: ids[11], user: 'Dan', name: 'test.hpgl', state: states[11 % 3],
-        finished: '2026-11-11T10:11:00.000Z',
+        finished: '2026-11-11T10:11:00.000Z', reason: null, exitCode: null,
     });
+});
+
+test('readQueue: recent carries reason and exitCode, so a client can tell why a job failed', async (t) => {
+    const { store } = await freshStore(t);
+    const print = await addPrint(store);
+    for (let i = 0; i < 3; i++) await store.enqueue('Dan', print.id);
+
+    const finish = async (result) => { const job = await store.takeNext(); await store.finishJob(job.id, result); };
+    await finish({ exitCode: 5, reason: null });            // itsaliveplot: plotter offline
+    await finish({ exitCode: null, reason: 'stalled' });    // stall timeout
+    await finish({ exitCode: 0, reason: null });            // done
+
+    const recent = (await store.readQueue()).recent;
+    assert.deepEqual(recent.map((j) => [j.state, j.reason, j.exitCode]).sort(), [
+        ['done', null, 0],
+        ['failed', null, 5],
+        ['failed', 'stalled', null],
+    ]);
 });
 
 // ---- pruneFinished ----
